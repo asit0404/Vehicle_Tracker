@@ -1,0 +1,23 @@
+{
+  "started_utc": "2026-11-29T18:17:22.755+00:00",
+  "finished_utc": "2026-11-29T18:17:35.622+00:00",
+  "python": "3.12.0",
+  "sqlite": "3.42.0",
+  "app_sha256": "c8a7feb46dbcec033c69061afb7c8eba6de976bc55b131200a570f0a7b1ad984",
+  "baseline_exit": 0,
+  "requests": 263,
+  "events": 184,
+  "visits": 137,
+  "checkpoints": 35,
+  "checks": 165,
+  "failed": 0,
+  "statuses": {
+    "201": 184,
+    "400": 12,
+    "413": 3,
+    "404": 3,
+    "409": 36,
+    "200": 24,
+    "503": 1
+  }
+}

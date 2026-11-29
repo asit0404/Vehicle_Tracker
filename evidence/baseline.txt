@@ -1,0 +1,11 @@
+test_bad_payload (__main__.run_tests.<locals>.GateTests.test_bad_payload) ... ok
+test_invalid_and_duplicate (__main__.run_tests.<locals>.GateTests.test_invalid_and_duplicate) ... ok
+test_owned_vehicle_and_known_card (__main__.run_tests.<locals>.GateTests.test_owned_vehicle_and_known_card) ... ok
+test_park_walk_and_collect (__main__.run_tests.<locals>.GateTests.test_park_walk_and_collect) ... ok
+test_replay_after_exit (__main__.run_tests.<locals>.GateTests.test_replay_after_exit) ... ok
+test_simultaneous_gates (__main__.run_tests.<locals>.GateTests.test_simultaneous_gates) ... ok
+
+----------------------------------------------------------------------
+Ran 6 tests in 0.312s
+
+OK

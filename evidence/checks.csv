@@ -1,0 +1,166 @@
+trial,case,check,expected,actual,passed
+1,park_and_walk,north-in,201,201,True
+1,park_and_walk,north-in,"[1, 1, 1, 1]","[1, 1, 1, 1]",True
+1,park_and_walk,south-out,201,201,True
+1,park_and_walk,south-out,"[0, 1, 2, 2]","[0, 1, 2, 2]",True
+1,park_and_walk,south-in,201,201,True
+1,park_and_walk,south-in,"[1, 1, 3, 3]","[1, 1, 3, 3]",True
+1,park_and_walk,north-out,201,201,True
+1,park_and_walk,north-out,"[0, 0, 4, 4]","[0, 0, 4, 4]",True
+1,park_and_walk,SQLite integrity,"""ok""","""ok""",True
+1,park_and_walk,Foreign key violations,0,0,True
+1,validation_and_rollback,Broken JSON,400,400,True
+1,validation_and_rollback,Non-object,400,400,True
+1,validation_and_rollback,Oversize,413,413,True
+1,validation_and_rollback,Unknown station,400,400,True
+1,validation_and_rollback,Unknown card,404,404,True
+1,validation_and_rollback,Unknown tag,409,409,True
+1,validation_and_rollback,Wrong owner,409,409,True
+1,validation_and_rollback,Invalid UUID,400,400,True
+1,validation_and_rollback,Exit before entry,409,409,True
+1,validation_and_rollback,Normalized card,201,201,True
+1,validation_and_rollback,Bike never entered,409,409,True
+1,validation_and_rollback,Rejected vehicle exit leaves student inside,"[1, 0, 1, 1]","[1, 0, 1, 1]",True
+1,validation_and_rollback,Walk out,201,201,True
+1,validation_and_rollback,Final state,"[0, 0, 2, 2]","[0, 0, 2, 2]",True
+1,validation_and_rollback,SQLite integrity,"""ok""","""ok""",True
+1,validation_and_rollback,Foreign key violations,0,0,True
+1,race_and_replay,Eight independent entry requests,"{""201"": 1, ""409"": 7}","{""409"": 7, ""201"": 1}",True
+1,race_and_replay,Eight copies of one exit,"{""201"": 1, ""200"": 7}","{""200"": 7, ""201"": 1}",True
+1,race_and_replay,All exit receipts reference one event,1,1,True
+1,race_and_replay,"Reused key, different station",409,409,True
+1,race_and_replay,Final state,"[0, 0, 2, 2]","[0, 0, 2, 2]",True
+1,race_and_replay,SQLite integrity,"""ok""","""ok""",True
+1,race_and_replay,Foreign key violations,0,0,True
+1,process_restart,Entry,201,201,True
+1,process_restart,Fresh process reads both open visits,"[""student"", ""vehicle""]","[""student"", ""vehicle""]",True
+1,process_restart,Exit after reopen,201,201,True
+1,process_restart,Late retry of original entry,200,200,True
+1,process_restart,Original event ID returned,1,1,True
+1,process_restart,Retry keeps both outside,"[0, 0, 2, 2]","[0, 0, 2, 2]",True
+1,process_restart,SQLite integrity,"""ok""","""ok""",True
+1,process_restart,Foreign key violations,0,0,True
+1,class_change,in batch results,"{""201"": 24}","{""201"": 24}",True
+1,class_change,in occupancy,"[24, 12, 24, 24]","[24, 12, 24, 24]",True
+1,class_change,out batch results,"{""201"": 24}","{""201"": 24}",True
+1,class_change,out occupancy,"[0, 0, 48, 40]","[0, 0, 48, 40]",True
+1,class_change,SQLite integrity,"""ok""","""ok""",True
+1,class_change,Foreign key violations,0,0,True
+1,late_new_id,Original entry,201,201,True
+1,late_new_id,Physical exit,201,201,True
+1,late_new_id,Resent old entry with a NEW key,201,201,True
+1,late_new_id,Known limitation: stale scan counted as new,"[1, 0, 3, 3]","[1, 0, 3, 3]",True
+1,late_new_id,SQLite integrity,"""ok""","""ok""",True
+1,late_new_id,Foreign key violations,0,0,True
+2,park_and_walk,north-in,201,201,True
+2,park_and_walk,north-in,"[1, 1, 1, 1]","[1, 1, 1, 1]",True
+2,park_and_walk,south-out,201,201,True
+2,park_and_walk,south-out,"[0, 1, 2, 2]","[0, 1, 2, 2]",True
+2,park_and_walk,south-in,201,201,True
+2,park_and_walk,south-in,"[1, 1, 3, 3]","[1, 1, 3, 3]",True
+2,park_and_walk,north-out,201,201,True
+2,park_and_walk,north-out,"[0, 0, 4, 4]","[0, 0, 4, 4]",True
+2,park_and_walk,SQLite integrity,"""ok""","""ok""",True
+2,park_and_walk,Foreign key violations,0,0,True
+2,validation_and_rollback,Broken JSON,400,400,True
+2,validation_and_rollback,Non-object,400,400,True
+2,validation_and_rollback,Oversize,413,413,True
+2,validation_and_rollback,Unknown station,400,400,True
+2,validation_and_rollback,Unknown card,404,404,True
+2,validation_and_rollback,Unknown tag,409,409,True
+2,validation_and_rollback,Wrong owner,409,409,True
+2,validation_and_rollback,Invalid UUID,400,400,True
+2,validation_and_rollback,Exit before entry,409,409,True
+2,validation_and_rollback,Normalized card,201,201,True
+2,validation_and_rollback,Bike never entered,409,409,True
+2,validation_and_rollback,Rejected vehicle exit leaves student inside,"[1, 0, 1, 1]","[1, 0, 1, 1]",True
+2,validation_and_rollback,Walk out,201,201,True
+2,validation_and_rollback,Final state,"[0, 0, 2, 2]","[0, 0, 2, 2]",True
+2,validation_and_rollback,SQLite integrity,"""ok""","""ok""",True
+2,validation_and_rollback,Foreign key violations,0,0,True
+2,race_and_replay,Eight independent entry requests,"{""201"": 1, ""409"": 7}","{""409"": 7, ""201"": 1}",True
+2,race_and_replay,Eight copies of one exit,"{""201"": 1, ""200"": 7}","{""201"": 1, ""200"": 7}",True
+2,race_and_replay,All exit receipts reference one event,1,1,True
+2,race_and_replay,"Reused key, different station",409,409,True
+2,race_and_replay,Final state,"[0, 0, 2, 2]","[0, 0, 2, 2]",True
+2,race_and_replay,SQLite integrity,"""ok""","""ok""",True
+2,race_and_replay,Foreign key violations,0,0,True
+2,process_restart,Entry,201,201,True
+2,process_restart,Fresh process reads both open visits,"[""student"", ""vehicle""]","[""student"", ""vehicle""]",True
+2,process_restart,Exit after reopen,201,201,True
+2,process_restart,Late retry of original entry,200,200,True
+2,process_restart,Original event ID returned,1,1,True
+2,process_restart,Retry keeps both outside,"[0, 0, 2, 2]","[0, 0, 2, 2]",True
+2,process_restart,SQLite integrity,"""ok""","""ok""",True
+2,process_restart,Foreign key violations,0,0,True
+2,class_change,in batch results,"{""201"": 24}","{""201"": 24}",True
+2,class_change,in occupancy,"[24, 12, 24, 24]","[24, 12, 24, 24]",True
+2,class_change,out batch results,"{""201"": 24}","{""201"": 24}",True
+2,class_change,out occupancy,"[0, 0, 48, 40]","[0, 0, 48, 40]",True
+2,class_change,SQLite integrity,"""ok""","""ok""",True
+2,class_change,Foreign key violations,0,0,True
+2,late_new_id,Original entry,201,201,True
+2,late_new_id,Physical exit,201,201,True
+2,late_new_id,Resent old entry with a NEW key,201,201,True
+2,late_new_id,Known limitation: stale scan counted as new,"[1, 0, 3, 3]","[1, 0, 3, 3]",True
+2,late_new_id,SQLite integrity,"""ok""","""ok""",True
+2,late_new_id,Foreign key violations,0,0,True
+3,park_and_walk,north-in,201,201,True
+3,park_and_walk,north-in,"[1, 1, 1, 1]","[1, 1, 1, 1]",True
+3,park_and_walk,south-out,201,201,True
+3,park_and_walk,south-out,"[0, 1, 2, 2]","[0, 1, 2, 2]",True
+3,park_and_walk,south-in,201,201,True
+3,park_and_walk,south-in,"[1, 1, 3, 3]","[1, 1, 3, 3]",True
+3,park_and_walk,north-out,201,201,True
+3,park_and_walk,north-out,"[0, 0, 4, 4]","[0, 0, 4, 4]",True
+3,park_and_walk,SQLite integrity,"""ok""","""ok""",True
+3,park_and_walk,Foreign key violations,0,0,True
+3,validation_and_rollback,Broken JSON,400,400,True
+3,validation_and_rollback,Non-object,400,400,True
+3,validation_and_rollback,Oversize,413,413,True
+3,validation_and_rollback,Unknown station,400,400,True
+3,validation_and_rollback,Unknown card,404,404,True
+3,validation_and_rollback,Unknown tag,409,409,True
+3,validation_and_rollback,Wrong owner,409,409,True
+3,validation_and_rollback,Invalid UUID,400,400,True
+3,validation_and_rollback,Exit before entry,409,409,True
+3,validation_and_rollback,Normalized card,201,201,True
+3,validation_and_rollback,Bike never entered,409,409,True
+3,validation_and_rollback,Rejected vehicle exit leaves student inside,"[1, 0, 1, 1]","[1, 0, 1, 1]",True
+3,validation_and_rollback,Walk out,201,201,True
+3,validation_and_rollback,Final state,"[0, 0, 2, 2]","[0, 0, 2, 2]",True
+3,validation_and_rollback,SQLite integrity,"""ok""","""ok""",True
+3,validation_and_rollback,Foreign key violations,0,0,True
+3,race_and_replay,Eight independent entry requests,"{""201"": 1, ""409"": 7}","{""409"": 7, ""201"": 1}",True
+3,race_and_replay,Eight copies of one exit,"{""201"": 1, ""200"": 7}","{""200"": 7, ""201"": 1}",True
+3,race_and_replay,All exit receipts reference one event,1,1,True
+3,race_and_replay,"Reused key, different station",409,409,True
+3,race_and_replay,Final state,"[0, 0, 2, 2]","[0, 0, 2, 2]",True
+3,race_and_replay,SQLite integrity,"""ok""","""ok""",True
+3,race_and_replay,Foreign key violations,0,0,True
+3,process_restart,Entry,201,201,True
+3,process_restart,Fresh process reads both open visits,"[""student"", ""vehicle""]","[""student"", ""vehicle""]",True
+3,process_restart,Exit after reopen,201,201,True
+3,process_restart,Late retry of original entry,200,200,True
+3,process_restart,Original event ID returned,1,1,True
+3,process_restart,Retry keeps both outside,"[0, 0, 2, 2]","[0, 0, 2, 2]",True
+3,process_restart,SQLite integrity,"""ok""","""ok""",True
+3,process_restart,Foreign key violations,0,0,True
+3,class_change,in batch results,"{""201"": 24}","{""201"": 24}",True
+3,class_change,in occupancy,"[24, 12, 24, 24]","[24, 12, 24, 24]",True
+3,class_change,out batch results,"{""201"": 24}","{""201"": 24}",True
+3,class_change,out occupancy,"[0, 0, 48, 40]","[0, 0, 48, 40]",True
+3,class_change,SQLite integrity,"""ok""","""ok""",True
+3,class_change,Foreign key violations,0,0,True
+3,late_new_id,Original entry,201,201,True
+3,late_new_id,Physical exit,201,201,True
+3,late_new_id,Resent old entry with a NEW key,201,201,True
+3,late_new_id,Known limitation: stale scan counted as new,"[1, 0, 3, 3]","[1, 0, 3, 3]",True
+3,late_new_id,SQLite integrity,"""ok""","""ok""",True
+3,late_new_id,Foreign key violations,0,0,True
+1,database_lock,Write lock held past timeout,503,503,True
+1,database_lock,Locked attempt wrote nothing,"[0, 0, 0, 0]","[0, 0, 0, 0]",True
+1,database_lock,Retry identical payload after unlock,201,201,True
+1,database_lock,Single crossing persisted,"[1, 1, 1, 1]","[1, 1, 1, 1]",True
+1,database_lock,SQLite integrity,"""ok""","""ok""",True
+1,database_lock,Foreign key violations,0,0,True
