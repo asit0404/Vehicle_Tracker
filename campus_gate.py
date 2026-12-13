@@ -11,17 +11,24 @@ A PC/SC reader requires a separate bridge to POST /api/scan. See --help.
 """
 import argparse
 import json
+import logging
 import re
 import sqlite3
 import sys
 import tempfile
+import threading
+import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+from weakref import WeakValueDictionary
 
 DATABASE = Path(__file__).resolve().with_name("campus_gate.sqlite3")
+DB_TIMEOUT = 8
+_writers = WeakValueDictionary()
+_writers_guard = threading.Lock()
 STATIONS = {"north-in": ("North gate", "IN"), "north-out": ("North gate", "OUT"),
             "south-in": ("South gate", "IN"), "south-out": ("South gate", "OUT")}
 SCHEMA = """
@@ -31,6 +38,9 @@ CREATE TABLE IF NOT EXISTS vehicles(tag TEXT PRIMARY KEY, plate TEXT UNIQUE NOT 
 CREATE TABLE IF NOT EXISTS events(
     id INTEGER PRIMARY KEY, request_id TEXT UNIQUE NOT NULL, card TEXT NOT NULL REFERENCES students(card),
     vehicle TEXT REFERENCES vehicles(tag), station TEXT NOT NULL, time TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS card_history ON events(card,id);
+CREATE TABLE IF NOT EXISTS rejected_scans(
+    request_id TEXT PRIMARY KEY, status INTEGER NOT NULL, message TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS visits(
     id INTEGER PRIMARY KEY, kind TEXT NOT NULL CHECK(kind IN ('student','vehicle')),
     tag TEXT NOT NULL, arrival INTEGER NOT NULL REFERENCES events(id), departure INTEGER REFERENCES events(id));
@@ -45,10 +55,28 @@ class InvalidScan(ValueError):
 
 
 def db(path):
-    conn = sqlite3.connect(path, timeout=8, isolation_level=None)
+    conn = sqlite3.connect(path, timeout=DB_TIMEOUT, isolation_level=None)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys=ON")
     return conn
+
+
+@contextmanager
+def scan_writer(path, conn):
+    # Queue local writers instead of making every thread poll SQLite for the same lock.
+    # BEGIN IMMEDIATE remains the authority across processes and separate servers.
+    with _writers_guard:
+        lock = _writers.setdefault(Path(path).absolute(), threading.Lock())
+    start = time.monotonic()
+    if not lock.acquire(timeout=DB_TIMEOUT):
+        raise sqlite3.OperationalError("Scan queue timed out")
+    try:
+        remaining = max(0, round(1000 * (DB_TIMEOUT - (time.monotonic() - start))))
+        conn.execute(f"PRAGMA busy_timeout={remaining}")
+        with transaction(conn, True):
+            yield
+    finally:
+        lock.release()
 
 
 @contextmanager
@@ -88,6 +116,48 @@ def visit(conn, kind, token, direction):
     return row["id"] if row else None
 
 
+def validate_crossing(conn, card, vehicle, direction, seen_event):
+    if not conn.execute("SELECT 1 FROM students WHERE card=?", (card,)).fetchone():
+        raise InvalidScan("Unknown student card. Enrol it first.", 404)
+    if seen_event is not None:
+        latest = conn.execute("SELECT COALESCE(MAX(id),0) FROM events").fetchone()[0]
+        changed = conn.execute("SELECT 1 FROM events WHERE card=? AND id>? LIMIT 1",
+                               (card, seen_event)).fetchone()
+        if seen_event > latest or changed:
+            raise InvalidScan("Outdated tap. Check the latest crossings and scan again.", 409)
+    tokens = [("student", card)]
+    if vehicle:
+        if not conn.execute("SELECT 1 FROM vehicles WHERE tag=? AND owner=?", (vehicle, card)).fetchone():
+            raise InvalidScan("Vehicle tag is unknown or belongs to another student.", 409)
+        tokens.append(("vehicle", vehicle))
+    return [(kind, token, visit(conn, kind, token, direction)) for kind, token in tokens]
+
+
+def receipt(conn, key, card, vehicle, station):
+    prior = conn.execute("SELECT * FROM events WHERE request_id=?", (key,)).fetchone()
+    if prior:
+        if (card, vehicle, station) != (prior["card"], prior["vehicle"], prior["station"]):
+            raise InvalidScan("This request ID was used for a different tap.", 409)
+        return {"message": "Tap already recorded.", "event": prior["id"], "replayed": True}
+    rejected = conn.execute("SELECT status,message FROM rejected_scans WHERE request_id=?", (key,)).fetchone()
+    if rejected:
+        raise InvalidScan(rejected["message"], rejected["status"])
+
+
+def record_crossing(conn, key, card, vehicle, station, changes):
+    gate, direction = STATIONS[station]
+    timestamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    event = conn.execute("INSERT INTO events(request_id,card,vehicle,station,time) VALUES(?,?,?,?,?)",
+                         (key, card, vehicle, station, timestamp)).lastrowid
+    for kind, token, open_id in changes:
+        if direction == "IN":
+            conn.execute("INSERT INTO visits(kind,tag,arrival) VALUES(?,?,?)", (kind, token, event))
+        else:
+            conn.execute("UPDATE visits SET departure=? WHERE id=?", (event, open_id))
+    return {"message": f"{gate} · {'Entry' if direction=='IN' else 'Exit'} recorded.",
+            "event": event, "replayed": False}
+
+
 def scan(path, payload):
     if not isinstance(payload, dict):
         raise InvalidScan("Expected a JSON object.")
@@ -95,36 +165,35 @@ def scan(path, payload):
     if not isinstance(station,str) or station not in STATIONS:
         raise InvalidScan("Unknown gate station.")
     card = tag(payload.get("card"))
-    vehicle = tag(payload["vehicle"]) if payload.get("vehicle") not in (None,"") else None
+    vehicle = tag(payload["vehicle"]) if payload.get("vehicle") is not None else None
+    seen = payload.get("seen_event")
+    if "seen_event" in payload and (type(seen) is not int or not 0 <= seen <= 2**63-1):
+        raise InvalidScan("Use the latest event number from the dashboard.")
+    request_id = payload.get("request_id")
+    if not isinstance(request_id, str):
+        raise InvalidScan("Send a unique UUID request_id per tap.")
     try:
-        key = str(uuid.UUID(str(payload.get("request_id"))))
+        key = str(uuid.UUID(request_id))
     except ValueError:
         raise InvalidScan("Send a unique UUID request_id per tap.") from None
-    gate, direction = STATIONS[station]
-    with closing(db(path)) as conn, transaction(conn, True):
-        prior = conn.execute("SELECT * FROM events WHERE request_id=?", (key,)).fetchone()
+    with closing(db(path)) as conn:
+        # Completed retries need no write lock. Recheck under the lock for racing taps.
+        prior = receipt(conn, key, card, vehicle, station)
         if prior:
-            if (card, vehicle, station) != (prior["card"], prior["vehicle"], prior["station"]):
-                raise InvalidScan("This request ID was used for a different tap.", 409)
-            return {"message":"Tap already recorded.", "event":prior["id"], "replayed":True}
-        if not conn.execute("SELECT 1 FROM students WHERE card=?", (card,)).fetchone():
-            raise InvalidScan("Unknown student card. Enrol it first.", 404)
-        tokens = [("student",card)]
-        if vehicle:
-            if not conn.execute("SELECT 1 FROM vehicles WHERE tag=? AND owner=?", (vehicle,card)).fetchone():
-                raise InvalidScan("Vehicle tag is unknown or belongs to another student.", 409)
-            tokens.append(("vehicle",vehicle))
-        open_ids = [visit(conn, kind, token, direction) for kind,token in tokens]
-        timestamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
-        event = conn.execute("INSERT INTO events(request_id,card,vehicle,station,time) VALUES(?,?,?,?,?)",
-                             (key,card,vehicle,station,timestamp)).lastrowid
-        for (kind,token), open_id in zip(tokens,open_ids):
-            if direction == "IN":
-                conn.execute("INSERT INTO visits(kind,tag,arrival) VALUES(?,?,?)", (kind,token,event))
+            return prior
+        with scan_writer(path, conn):
+            prior = receipt(conn, key, card, vehicle, station)
+            if prior:
+                return prior
+            try:
+                changes = validate_crossing(conn, card, vehicle, STATIONS[station][1], seen)
+            except InvalidScan as exc:
+                # Commit the rejection before raising. Transient database failures are retryable.
+                conn.execute("INSERT INTO rejected_scans VALUES (?,?,?)", (key, exc.status, str(exc)))
+                rejection = exc
             else:
-                conn.execute("UPDATE visits SET departure=? WHERE id=?", (event,open_id))
-        return {"message":f"{gate} · {'Entry' if direction=='IN' else 'Exit'} recorded.",
-                "event":event,"replayed":False}
+                return record_crossing(conn, key, card, vehicle, station, changes)
+        raise rejection
 
 
 def snapshot(path):
@@ -135,10 +204,22 @@ def snapshot(path):
             LEFT JOIN vehicles c ON v.kind='vehicle' AND c.tag=v.tag
             WHERE v.departure IS NULL ORDER BY e.id DESC,v.kind""")
         current = [dict(row) for row in inside]
-        recent = conn.execute("""SELECT s.name,c.plate,e.station,e.time FROM events e
+        recent = conn.execute("""SELECT e.id,s.name,c.plate,e.station,e.time FROM events e
             JOIN students s ON e.card=s.card LEFT JOIN vehicles c ON e.vehicle=c.tag
             ORDER BY e.id DESC LIMIT 40""")
-        return {"inside":current,"recent":[dict(row) for row in recent]}
+        history = [dict(row) for row in recent]
+        return {"inside":current, "recent":history, "latest_event":history[0]["id"] if history else 0}
+
+
+def unique_fields(pairs):
+    data = dict(pairs)
+    if len(data) != len(pairs):
+        raise ValueError("Duplicate JSON key")
+    return data
+
+
+def invalid_constant(value):
+    raise ValueError("Invalid JSON number")
 
 
 def handle(path, action, body):
@@ -148,15 +229,16 @@ def handle(path, action, body):
         if len(body)>4096:
             raise InvalidScan("Tap payload is too large.",413)
         try:
-            data=json.loads(body)
-        except (ValueError,UnicodeError):
+            data=json.loads(body, object_pairs_hook=unique_fields, parse_constant=invalid_constant)
+        except (ValueError, RecursionError):
             raise InvalidScan("Malformed JSON.") from None
         result = scan(path,data)
         return result, 200 if result["replayed"] else 201
     except InvalidScan as exc:
         return {"message":str(exc)},exc.status
-    except sqlite3.OperationalError:
-        return {"message":"Database unavailable. Retry the same tap."},503
+    except sqlite3.DatabaseError as exc:
+        logging.getLogger(__name__).error("Database failure during %s: %s", action, exc)
+        return {"message":"Database unavailable. Check the database before retrying the same tap."},503
 
 
 def page(station):
@@ -167,6 +249,10 @@ def create_app(path):
     from flask import Flask, Response, abort, jsonify, request
     app=Flask(__name__)
     app.config["MAX_CONTENT_LENGTH"]=4096
+
+    @app.errorhandler(413)
+    def too_large(error):
+        return jsonify(message="Tap payload is too large."), 413
 
     @app.get("/")
     def dashboard():
@@ -192,11 +278,13 @@ def create_app(path):
     return app
 
 
-def offline(path):
+def offline(path, port=5000):
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
     from urllib.parse import urlsplit
 
     class Handler(BaseHTTPRequestHandler):
+        timeout = 12
+
         def send(self, status, data, mime="application/json"):
             raw=(data if isinstance(data,str) else json.dumps(data)).encode()
             self.send_response(status)
@@ -227,9 +315,15 @@ def offline(path):
                 return self.send(400,{"message":"Invalid length."})
             if not 0<size<=4096:
                 return self.send(413,{"message":"Expected 1–4096 bytes."})
-            data,status=handle(path,"scan",self.rfile.read(size))
+            try:
+                body = self.rfile.read(size)
+            except TimeoutError:
+                return self.send(408, {"message":"Timed out waiting for the tap."})
+            if len(body) != size:
+                return self.send(400, {"message":"Incomplete tap."})
+            data,status=handle(path,"scan",body)
             self.send(status,data)
-    return ThreadingHTTPServer(("127.0.0.1",5000),Handler)
+    return ThreadingHTTPServer(("127.0.0.1",port),Handler)
 
 
 HTML = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Campus gate tracker</title>
@@ -248,7 +342,9 @@ small,p{line-height:1.4}.note{color:#496058}.error{color:#982c22}#msg{min-height
 <label for="mode">Travel mode</label><select id="mode"><option value="walk">On foot</option><option value="drive">With registered vehicle</option></select>
 <label for="card">Student card ID</label><input id="card" maxlength="64" autocomplete="off" required placeholder="Scan or type the card ID">
 <div id="vehicleBox" hidden><label for="vehicle">Vehicle tag ID</label><input id="vehicle" maxlength="64" autocomplete="off" placeholder="Scan or type the vehicle tag"></div>
-<button id="submit">Record tap</button></form><p id="msg" role="status"></p><small id="lane"></small></section>
+<button id="submit" disabled>Record tap</button></form>
+<button type="button" class="secondary" id="discard" hidden>Discard pending tap</button>
+<p id="msg" role="status"></p><small id="lane"></small></section>
 <section><h2>Try a demo card</h2><p class="note">Load Asha’s card and bike tag. Record an entry, switch to an exit lane, then record the exit.</p><button type="button" class="secondary" id="demo">Load demo IDs</button></section></div>
 <div><div class="counts"><div class="count"><strong id="students">–</strong>Students recorded inside</div><div class="count"><strong id="vehicles">–</strong>Vehicles recorded inside</div></div>
 <section><h2>Currently inside</h2><div class="scroll"><table><thead><tr><th>Student or vehicle</th><th>Entry gate</th><th>Entered at</th></tr></thead><tbody id="inside"></tbody></table></div></section>
@@ -270,27 +366,66 @@ function rows(id,items,empty,n){const body=el(id);body.replaceChildren();for(con
  const row=body.insertRow();for(const value of values)row.insertCell().textContent=value;}
  if(!items.length){const cell=body.insertRow().insertCell();cell.colSpan=n;cell.textContent=empty;}}
 function local(t){return new Date(t).toLocaleString();}
-let seq=0;
+const storageKey='gate.pending.v1:'+location.pathname;
+let seq=0, applied=0, latest=null, pending=null, sending=false;
+function message(text,error=true){
+ el('msg').textContent=text;el('msg').className=error?'error':'';
+}
+function controls(){
+ const locked=!!pending;
+ for(const id of ['mode','card','vehicle','demo'])el(id).disabled=locked;
+ el('station').disabled=locked||!!fixed;
+ el('submit').disabled=sending||(!locked && latest===null);
+ el('submit').textContent=sending?'Recording…':locked?'Retry same tap':'Record tap';
+ el('discard').hidden=!locked||sending;
+}
+function clearPending(){
+ pending=null;
+ try{sessionStorage.removeItem(storageKey);}catch{}
+}
+try{
+ const saved=JSON.parse(sessionStorage.getItem(storageKey));
+ if(saved && stations[saved.station] && (!fixed||saved.station===fixed)){
+  pending=saved;
+  el('station').value=saved.station;laneLink();
+  el('mode').value=saved.vehicle===null?'walk':'drive';travel();
+  el('card').value=saved.card;el('vehicle').value=saved.vehicle||'';
+  message('Previous tap unconfirmed. Retry the same tap to check its receipt.');
+ }
+}catch{}
+el('discard').onclick=()=>{
+ if(sending||!confirm('Check recent crossings first. Discarding a tap does not undo a recorded crossing. Continue?'))return;
+ clearPending();controls();el('card').value='';el('vehicle').value='';el('card').focus();
+ message('Pending tap discarded.',false);refresh();
+};
 async function refresh(){const ticket=++seq;try{
- const resp=await fetch('/api/state',{cache:'no-store'});if(!resp.ok)throw Error();
- const data=await resp.json();if(ticket!==seq)return;
+ const resp=await fetch('/api/state',{cache:'no-store',signal:AbortSignal.timeout(12000)});if(!resp.ok)throw Error();
+ const data=await resp.json();if(ticket<applied)return;
+ applied=ticket;latest=data.latest_event;controls();
  el('students').textContent=data.inside.filter(x=>x.kind==='student').length;el('vehicles').textContent=data.inside.filter(x=>x.kind==='vehicle').length;
  rows('inside',data.inside.map(x=>[x.label,stations[x.station][0],local(x.time)]),'No open visits.',3);
  rows('recent',data.recent.map(x=>[x.name,x.plate||'On foot',laneName(x.station),local(x.time)]),'No crossings recorded yet.',4);
  el('fresh').textContent='Updated '+new Date().toLocaleTimeString()+' · Times shown in your local time zone.';
- }catch{if(ticket===seq)el('fresh').textContent='Dashboard offline. Displayed counts may be stale.';}}
-let pending=null;
+ }catch{if(ticket>=applied)el('fresh').textContent='Dashboard offline. Displayed counts may be stale.';}}
 el('form').onsubmit=async e=>{e.preventDefault();if(el('submit').disabled)return;
- const tap={station:el('station').value,card:el('card').value.trim(),vehicle:el('mode').value==='drive'?el('vehicle').value.trim():null};
- const sig=JSON.stringify(tap);if(!pending||pending.sig!==sig)pending={sig,id:crypto.randomUUID()};
- el('submit').disabled=true;
- try{const response=await fetch('/api/scan',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...tap,request_id:pending.id})});
- const data=await response.json();el('msg').textContent=data.message;el('msg').className=response.ok?'':'error';
- if(response.status<500)pending=null;
- if(response.ok){el('card').value='';el('vehicle').value='';el('card').focus();}await refresh();
- }catch{el('msg').textContent='Connection interrupted. Retry with the same fields.';el('msg').className='error';}
- finally{el('submit').disabled=false;}};
-refresh();setInterval(refresh,4000);el('card').focus();
+ if(!pending){
+  pending={station:el('station').value,card:el('card').value.trim(),
+           vehicle:el('mode').value==='drive'?el('vehicle').value.trim():null,
+           request_id:crypto.randomUUID(),seen_event:latest};
+  try{sessionStorage.setItem(storageKey,JSON.stringify(pending));}catch{}
+ }
+ sending=true;controls();
+ try{
+  const response=await fetch('/api/scan',{method:'POST',headers:{'Content-Type':'application/json'},
+                              body:JSON.stringify(pending),signal:AbortSignal.timeout(12000)});
+  const data=await response.json();message(data.message,!response.ok);
+  if(response.ok||[400,404,409,413,415].includes(response.status))clearPending();
+  if(response.ok){el('card').value='';el('vehicle').value='';}
+  await refresh();
+ }catch{message('Connection interrupted. Retry the same tap to check its receipt.');}
+ finally{sending=false;controls();if(!pending)el('card').focus();}
+};
+controls();refresh();setInterval(refresh,4000);el('card').focus();
 </script></body></html>"""
 
 
@@ -368,7 +503,10 @@ def main():
         return 0 if run_tests() else 1
     if bool(args.owner)!=bool(args.vehicle):
         parser.error("Use --vehicle TAG PLATE and --owner CARD_UID together.")
-    initialize(args.db)
+    try:
+        initialize(args.db)
+    except sqlite3.DatabaseError as error:
+        parser.error(f"Cannot open the gate database: {error}")
     if args.register or args.vehicle:
         try:
             with closing(db(args.db)) as conn,transaction(conn,True):
@@ -378,7 +516,7 @@ def main():
                     conn.execute("INSERT INTO vehicles VALUES (?,?,?)",(tag(uid),label.strip().upper(),tag(args.owner)))
                 else:
                     conn.execute("INSERT INTO students VALUES (?,?)",(tag(uid),label.strip()))
-        except (sqlite3.IntegrityError,InvalidScan) as error:
+        except (sqlite3.DatabaseError,InvalidScan) as error:
             parser.error(f"Registration failed: {error}")
         print("Registration saved.")
         return 0
