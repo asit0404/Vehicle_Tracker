@@ -1,4 +1,3 @@
-"""Repeat the synthetic gate acceptance tests. Run from the project directory."""
 import argparse
 import csv
 import hashlib
