@@ -1,14 +1,3 @@
-"""Campus Gate Tracker | Python 3.10+
-    python -m pip install Flask
-    python campus_gate.py
-    python campus_gate.py --offline       # standard-library demo server
-    python campus_gate.py --self-test
-    python campus_gate.py --register CARD_UID "Display name"
-    python campus_gate.py --vehicle VEHICLE_TAG "Plate" --owner CARD_UID
-Open http://127.0.0.1:5000 . SQLite file: campus_gate.sqlite3 beside this script.
-A keyboard-emulating USB reader must output the enrolled UID followed by Enter.
-A PC/SC reader requires a separate bridge to POST /api/scan. See --help.
-"""
 import argparse
 import json
 import re
