@@ -162,11 +162,18 @@ class Run:
         self.finish()
 
         self.start(trial,"late_new_id")
-        first=tap("north-in")
+        first=dict(tap("north-in", vehicle="BIKE-101"), seen_event=gate.snapshot(self.database)["latest_event"])
         self.send("Original entry",first,201)
-        self.send("Physical exit",tap("north-out"),201)
-        self.send("Resent old entry with a NEW key",{**first,"request_id":str(uuid.uuid4())},201)
-        self.state("Known limitation: stale scan counted as new",[1,0,3,3])
+        duplicate=tap("south-in")
+        self.send("Reject second entry",duplicate,409)
+        self.send("Physical exit",tap("north-out",vehicle="BIKE-101"),201)
+        self.send("Resent old entry with a NEW key",{**first,"request_id":str(uuid.uuid4())},409)
+        self.send("Retry of previously rejected entry",duplicate,409)
+        self.send("Retry of accepted entry",first,200)
+        self.state("Delayed entries keep both outside",[0,0,2,2])
+        fresh=dict(tap("north-in",vehicle="BIKE-101"), seen_event=gate.snapshot(self.database)["latest_event"])
+        self.send("Genuine immediate return",fresh,201)
+        self.state("Fresh tap reopens both visits",[1,1,3,3])
         self.finish()
 
     def lock_test(self):
