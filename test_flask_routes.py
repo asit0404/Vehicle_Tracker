@@ -1,4 +1,3 @@
-"""Flask HTTP adapter tests. Install requirements.txt before running."""
 import tempfile
 import unittest
 import uuid
